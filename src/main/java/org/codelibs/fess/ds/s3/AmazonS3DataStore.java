@@ -347,39 +347,41 @@ public class AmazonS3DataStore extends AbstractDataStore {
                 return;
             }
 
-            final ResponseInputStream<GetObjectResponse> stream = client.getObject(bucket.name(), object.key());
-            final GetObjectResponse response = stream.response();
-
-            if (Stream.of(config.supportedMimeTypes).noneMatch(response.contentType()::matches)) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("{} is not an indexing target.", response.contentType());
-                }
-                crawlerStatsHelper.discard(statsKey);
-                return;
-            }
-
             if (config.maxSize < object.size()) {
                 throw new MaxLengthExceededException(
                         "The content length (" + object.size() + " byte) is over " + config.maxSize + " byte. The url is " + url);
             }
 
-            logger.info("Crawling URL: {}", url);
+            try (final ResponseInputStream<GetObjectResponse> stream = client.getObject(bucket.name(), object.key())) {
+                final GetObjectResponse response = stream.response();
 
-            final Map<String, Object> resultMap = new LinkedHashMap<>(paramMap.asMap());
-            final Map<String, Object> objectMap = getObjectMap(client.getRegion().id(), bucket, object, url, stream, config.ignoreError);
-            resultMap.put(OBJECT, objectMap);
+                if (Stream.of(config.supportedMimeTypes).noneMatch(response.contentType()::matches)) {
+                    if (logger.isDebugEnabled()) {
+                        logger.debug("{} is not an indexing target.", response.contentType());
+                    }
+                    crawlerStatsHelper.discard(statsKey);
+                    return;
+                }
 
-            crawlerStatsHelper.record(statsKey, StatsAction.PREPARED);
+                logger.info("Crawling URL: {}", url);
 
-            if (logger.isDebugEnabled()) {
-                logger.debug("objectMap: {}", objectMap);
-            }
+                final Map<String, Object> resultMap = new LinkedHashMap<>(paramMap.asMap());
+                final Map<String, Object> objectMap =
+                        getObjectMap(client.getRegion().id(), bucket, object, url, stream, config.ignoreError);
+                resultMap.put(OBJECT, objectMap);
 
-            final String scriptType = getScriptType(paramMap);
-            for (final Map.Entry<String, String> entry : scriptMap.entrySet()) {
-                final Object convertValue = convertValue(scriptType, entry.getValue(), resultMap);
-                if (convertValue != null) {
-                    dataMap.put(entry.getKey(), convertValue);
+                crawlerStatsHelper.record(statsKey, StatsAction.PREPARED);
+
+                if (logger.isDebugEnabled()) {
+                    logger.debug("objectMap: {}", objectMap);
+                }
+
+                final String scriptType = getScriptType(paramMap);
+                for (final Map.Entry<String, String> entry : scriptMap.entrySet()) {
+                    final Object convertValue = convertValue(scriptType, entry.getValue(), resultMap);
+                    if (convertValue != null) {
+                        dataMap.put(entry.getKey(), convertValue);
+                    }
                 }
             }
 
